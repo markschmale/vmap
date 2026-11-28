@@ -119,6 +119,7 @@ final class TiledSource extends VectorSource {
     required super.name,
     required super.signature,
     this.tileJsonUrl,
+    this.fallbackPmtiles,
     this.tiles,
     super.maxZoom,
     super.promoteId,
@@ -128,6 +129,9 @@ final class TiledSource extends VectorSource {
 
   /// A TileJSON address, or a `pmtiles://` archive.
   final String? tileJsonUrl;
+
+  /// A second PMTiles archive covering tiles the primary archive may lack.
+  final String? fallbackPmtiles;
 
   /// The tile addresses, when the style lists them itself.
   final String? tiles;

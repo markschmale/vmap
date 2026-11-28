@@ -312,8 +312,9 @@ class TilePool {
     _store?.close();
     _store = switch (_def) {
       GeoJsonSource() => null,
-      TiledSource(:final cover) => TileStore.vector(
+      TiledSource(:final cover, :final fallbackPmtiles) => TileStore.vector(
         template,
+        fallbackPmtiles: fallbackPmtiles,
         cover: cover,
         config: config,
         perHost: 6,
@@ -689,7 +690,12 @@ Future<void> tileWorkerMain(
   void useTemplate(String template) {
     if (def is! TiledSource) return;
     store?.close();
-    store = TileStore.vector(template, cover: def.cover, config: setup.config);
+    store = TileStore.vector(
+      template,
+      fallbackPmtiles: def.fallbackPmtiles,
+      cover: def.cover,
+      config: setup.config,
+    );
     recent.clear();
     if (!storeReady.isCompleted) storeReady.complete();
   }

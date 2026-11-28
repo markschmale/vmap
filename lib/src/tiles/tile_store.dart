@@ -30,6 +30,7 @@ Future<T> readReadable<B, T extends Object>({
 class TileStore {
   TileStore._(
     String template, {
+    String? fallbackPmtiles,
     required TileCover cover,
     required String folder,
     required String extension,
@@ -37,6 +38,7 @@ class TileStore {
     required int perHost,
   }) : this._connected(
          template,
+         fallbackPmtiles: fallbackPmtiles,
          cover: cover,
          folder: folder,
          extension: extension,
@@ -47,6 +49,7 @@ class TileStore {
 
   TileStore._connected(
     this.template, {
+    String? fallbackPmtiles,
     required this.cover,
     required this.folder,
     required this.extension,
@@ -55,18 +58,23 @@ class TileStore {
     required this.client,
   }) : archive = PmTiles.handles(template)
            ? PmTiles(template, client: client, headers: headers)
-           : null;
+           : null,
+       _fallbackArchive = fallbackPmtiles == null
+           ? null
+           : PmTiles(fallbackPmtiles, client: client, headers: headers);
 
   /// Vector tiles, kept as `.pbf` files.
   TileStore.vector(
     String template, {
+    String? fallbackPmtiles,
     required TileCover cover,
     required VmapNetworkOptions config,
     int perHost = 4,
   }) : this._(
          template,
+         fallbackPmtiles: fallbackPmtiles,
          cover: cover,
-         folder: vectorFolder(template),
+         folder: vectorFolder(template, fallbackPmtiles),
          extension: '.pbf',
          config: config,
          perHost: perHost,
@@ -88,7 +96,8 @@ class TileStore {
 
   /// The folder in the cache directory holding the vector tiles of
   /// [template].
-  static String vectorFolder(String template) => 'tiles-${cacheKey(template)}';
+  static String vectorFolder(String template, [String? fallbackPmtiles]) =>
+      'tiles-${cacheKey(fallbackPmtiles == null ? template : '$template\n$fallbackPmtiles')}';
 
   /// The addresses of the tiles, or a `pmtiles://` archive.
   final String template;
@@ -106,6 +115,7 @@ class TileStore {
 
   /// The archive the tiles are read from, when they are in one.
   final PmTiles? archive;
+  final PmTiles? _fallbackArchive;
 
   /// The cache directory, or null when tiles are not kept.
   final String? directory;
@@ -114,7 +124,9 @@ class TileStore {
   /// cache directory, or the tiles are in an archive on this device already.
   String? fileOf(int z, int x, int y) {
     final directory = this.directory;
-    if (directory == null || (archive?.local ?? false)) return null;
+    final localArchives =
+        archive?.local == true && (_fallbackArchive?.local ?? true);
+    if (directory == null || localArchives) return null;
     return '$directory/$folder/$z/$x/$y$extension';
   }
 
@@ -140,8 +152,8 @@ class TileStore {
     if (!cover.has(z, x, y)) return Uint8List(0);
     final file = fileOf(z, x, y);
     if (!fresh && file != null && fileExists(file)) return readFile(file);
-    final bytes = await _fetch(z, x, y, cancel: cancel);
-    if (file != null && bytes != null && bytes.isNotEmpty) {
+    final (bytes: bytes, :cacheable) = await _fetch(z, x, y, cancel: cancel);
+    if (cacheable && file != null && bytes != null && bytes.isNotEmpty) {
       late final Future<void> written;
       written = _writing[file] = writeFile(file, bytes)
           .then<void>((_) {}, onError: (_) {})
@@ -166,14 +178,34 @@ class TileStore {
   Future<bool> keep(int z, int x, int y) async {
     final file = fileOf(z, x, y);
     if (file == null || !cover.has(z, x, y) || fileExists(file)) return false;
-    final bytes = await _fetch(z, x, y);
-    if (bytes == null || bytes.isEmpty) return false;
+    final (bytes: bytes, :cacheable) = await _fetch(z, x, y);
+    if (!cacheable || bytes == null || bytes.isEmpty) return false;
     await writeFile(file, bytes);
     return true;
   }
 
-  Future<Uint8List?> _fetch(int z, int x, int y, {Cancel? cancel}) async {
-    if (archive case final archive?) return archive.tile(z, x, y);
+  Future<({Uint8List? bytes, bool cacheable})> _fetch(
+    int z,
+    int x,
+    int y, {
+    Cancel? cancel,
+  }) async {
+    if (archive case final archive?) {
+      final fallback = _fallbackArchive;
+      if (fallback == null) {
+        return (bytes: await archive.tile(z, x, y), cacheable: true);
+      }
+      try {
+        final bytes = await archive.tile(z, x, y);
+        if (bytes.isNotEmpty) return (bytes: bytes, cacheable: true);
+      } on Exception {
+        final bytes = await fallback.tile(z, x, y);
+        if (bytes.isNotEmpty) return (bytes: bytes, cacheable: false);
+        // An outage may hide a tile that only the primary archive has.
+        rethrow;
+      }
+      return (bytes: await fallback.tile(z, x, y), cacheable: true);
+    }
     final (url, reply) = await getTile(
       client,
       template,
@@ -183,14 +215,15 @@ class TileStore {
       headers,
       cancel: cancel,
     );
-    if (reply.status == 204) return Uint8List(0);
-    if (reply.status == 404) return null;
+    if (reply.status == 204) return (bytes: Uint8List(0), cacheable: false);
+    if (reply.status == 404) return (bytes: null, cacheable: false);
     if (reply.status != 200) throw HttpFailure(reply.status, url);
-    return reply.bytes;
+    return (bytes: reply.bytes, cacheable: true);
   }
 
   void close() {
     archive?.close();
+    _fallbackArchive?.close();
     client.close();
   }
 }

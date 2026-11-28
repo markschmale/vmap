@@ -119,8 +119,19 @@ class StyleCompiler {
     final geoJson = from['type'] == 'geojson';
     if (!geoJson && from['type'] != 'vector') return null;
     final direct = tileTemplate(from['tiles']);
+    final url = jsonString(from['url']);
+    final fallback = jsonString(from['fallbackPmtiles']);
+    final fallbackPmtiles =
+        (direct ?? url)?.startsWith('pmtiles://') == true &&
+            fallback?.startsWith('pmtiles://') == true
+        ? fallback
+        : null;
     final data = from['data'];
     final maxZoom = jsonInt(from['maxzoom']);
+    final cover = geoJson ? null : TileCover.of(from);
+    if (!geoJson && fallbackPmtiles != null && maxZoom == null) {
+      throw const FormatException('Paired PMTiles sources require maxzoom');
+    }
     final cluster = geoJson && from['cluster'] == true
         ? ClusterOptions(
             radius: asNumber(from['clusterRadius'])?.toDouble() ?? 50,
@@ -154,15 +165,16 @@ class StyleCompiler {
             )
           : TiledSource(
               name: '$name',
-              tileJsonUrl: jsonString(from['url']),
+              tileJsonUrl: url,
+              fallbackPmtiles: fallbackPmtiles,
               tiles: direct,
               maxZoom: maxZoom,
               promoteId: from['promoteId'],
-              cover: TileCover.of(from),
+              cover: cover!,
               mlt: from['encoding'] == 'mlt',
               signature:
-                  'v|${from['url']}|$direct|${from['promoteId']}'
-                  '|${TileCover.of(from).signature}|${from['encoding']}',
+                  'v|$url|$direct|$fallbackPmtiles|${from['promoteId']}'
+                  '|${cover.signature}|${from['encoding']}',
             ),
     );
     return _vectorSources.length - 1;

@@ -2,7 +2,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vmap/src/options.dart';
+import 'package:vmap/src/style/style_sources.dart';
 import 'package:vmap/src/tiles/pmtiles.dart';
+import 'package:vmap/src/tiles/tile_store.dart';
 
 List<int> _varint(int value) {
   final out = <int>[];
@@ -37,11 +40,19 @@ List<int> _directory(List<(int, int, int, int)> entries) {
 /// An archive with a root directory that holds tile 0/0/0 itself and sends
 /// zoom 1 on to a leaf directory, where two tiles in a row share their
 /// bytes. The leaf and the tiles are gzipped, the root is not.
-Uint8List _archive() {
-  final world = gzip.encode([1, 2, 3]);
+Uint8List _archive({
+  List<int> overview = const [1, 2, 3],
+  bool includeDetail = true,
+}) {
+  final world = gzip.encode(overview);
   final shared = gzip.encode([9, 9]);
-  final leaf = _directory([(1, 2, world.length, shared.length)]);
-  final root = _directory([(0, 1, 0, world.length), (1, 0, 0, leaf.length)]);
+  final leaf = includeDetail
+      ? _directory([(1, 2, world.length, shared.length)])
+      : const <int>[];
+  final root = _directory([
+    (0, 1, 0, world.length),
+    if (includeDetail) (1, 0, 0, leaf.length),
+  ]);
   const rootAt = 127;
   final leavesAt = rootAt + root.length;
   final tilesAt = leavesAt + leaf.length;
@@ -58,13 +69,13 @@ Uint8List _archive() {
     ..setUint8(98, 2)
     ..setUint8(99, 1)
     ..setUint8(100, 0)
-    ..setUint8(101, 1);
+    ..setUint8(101, includeDetail ? 1 : 0);
   return Uint8List.fromList([
     ...header.buffer.asUint8List(),
     ...root,
     ...leaf,
     ...world,
-    ...shared,
+    if (includeDetail) ...shared,
   ]);
 }
 
@@ -114,6 +125,46 @@ void main() {
 
     expect(await archive.tile(0, 0, 0), [1, 2, 3]);
     expect(agents, {'com.example.app'});
+  }, testOn: 'vm');
+
+  test('paired archives prefer the primary at the same coordinates', () async {
+    final directory = await Directory.systemTemp.createTemp('vmap_pmtiles');
+    addTearDown(() => directory.delete(recursive: true));
+    final primary = File('${directory.path}/primary.pmtiles')
+      ..writeAsBytesSync(_archive(includeDetail: false));
+    final secondary = File('${directory.path}/secondary.pmtiles')
+      ..writeAsBytesSync(_archive(overview: [4, 5]));
+    final store = TileStore.vector(
+      'pmtiles://${primary.path}',
+      fallbackPmtiles: 'pmtiles://${secondary.path}',
+      cover: const TileCover(),
+      config: const VmapNetworkOptions(),
+    );
+    addTearDown(store.close);
+
+    expect(await store.read(0, 0, 0), [1, 2, 3]);
+    expect(await store.read(1, 0, 0), [9, 9]);
+    expect(await store.read(1, 1, 1), isEmpty);
+  }, testOn: 'vm');
+
+  test('the primary archive can recover after its header read fails', () async {
+    final directory = await Directory.systemTemp.createTemp('vmap_pmtiles');
+    addTearDown(() => directory.delete(recursive: true));
+    final primary = File('${directory.path}/primary.pmtiles');
+    final secondary = File('${directory.path}/secondary.pmtiles')
+      ..writeAsBytesSync(_archive(overview: [4, 5]));
+    final store = TileStore.vector(
+      'pmtiles://${primary.path}',
+      fallbackPmtiles: 'pmtiles://${secondary.path}',
+      cover: const TileCover(),
+      config: const VmapNetworkOptions(),
+    );
+    addTearDown(store.close);
+
+    expect(await store.read(0, 0, 0), [4, 5]);
+    await expectLater(store.read(1, 1, 1), throwsA(isA<FileSystemException>()));
+    await primary.writeAsBytes(_archive());
+    expect(await store.read(0, 0, 0), [1, 2, 3]);
   }, testOn: 'vm');
 
   test('only archives are taken for archives', () {

@@ -434,6 +434,12 @@ A source whose address starts with `pmtiles://` is read from a
 answers range requests or on the device. `VmapNetworkOptions` also sets the
 user agent and headers sent with every request, for servers that want a key.
 
+A vector source can specify a second archive with `fallbackPmtiles` and an
+explicit `maxzoom`. vmap looks up the same tile coordinates in the primary
+archive first, then tries the secondary archive when the primary has no
+tile or its request fails. The archives must use the same tile format and
+source layers. Tiles served during a primary outage bypass the disk cache.
+
 ## Loading, events and errors
 
 Use `VmapEngine.vectorSourceStatus(sourceName)` to check whether the source

@@ -41,12 +41,20 @@ class PmTiles {
   bool get local => !_remote;
 
   /// The deepest zoom the archive has tiles for.
-  Future<int> get maxZoom async => (await (_header ??= _open())).maxZoom;
+  Future<int> get maxZoom async => (await _loadHeader()).maxZoom;
+
+  Future<_Header> _loadHeader() => _header ??= _open().then(
+    (header) => header,
+    onError: (Object error, StackTrace stack) {
+      _header = null;
+      Error.throwWithStackTrace(error, stack);
+    },
+  );
 
   /// The bytes of tile [z]/[x]/[y] as the archive's tile format has them,
   /// uncompressed, or an empty list when the archive has no such tile.
   Future<Uint8List> tile(int z, int x, int y) async {
-    final header = await (_header ??= _open());
+    final header = await _loadHeader();
     if (z < header.minZoom || z > header.maxZoom) return Uint8List(0);
     final id = tileId(z, x, y);
     var entries = header.root;
