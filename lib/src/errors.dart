@@ -1,5 +1,7 @@
 import 'platform/types.dart' show HttpFailure;
 
+enum VmapVectorSourceStatus { loading, available, unavailable }
+
 /// What a [VmapError] failed to load or draw.
 enum VmapErrorKind {
   /// The style document.

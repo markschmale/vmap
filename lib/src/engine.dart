@@ -231,6 +231,20 @@ class VmapEngine extends ChangeNotifier {
 
   VmapError? _styleError;
 
+  /// The state of the named vector source in the last painted viewport.
+  VmapVectorSourceStatus vectorSourceStatus(String name) {
+    for (final source in _sources) {
+      if (source.def.name != name) continue;
+      if (source.pool.startError != null ||
+          source.missing.any((tile) => source.retries.hasFailed(tile.$1))) {
+        return VmapVectorSourceStatus.unavailable;
+      }
+      if (!source.pool.ready || source.missing.isNotEmpty) break;
+      return VmapVectorSourceStatus.available;
+    }
+    return VmapVectorSourceStatus.loading;
+  }
+
   /// Told of everything that could not be loaded or drawn: the style, a
   /// tile, the sprite sheet, fonts, or the GPU. The map keeps trying where
   /// trying again can help; this is for the app to log or show.
@@ -238,6 +252,8 @@ class VmapEngine extends ChangeNotifier {
 
   /// Loads the style and every tile again, from the cache where it has them.
   void reload() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
     for (final s in _sources) {
       s.dispose();
     }
@@ -463,6 +479,13 @@ class VmapEngine extends ChangeNotifier {
           source: i,
           onLoaded: (id, built) => _onLoaded(made, id, built),
           onRelabeled: (id, built) => _onRelabeled(made, id, built),
+          onStartFailed: network.retrySourceStartup
+              ? null
+              : (error) {
+                  if (_disposed) return;
+                  _report(VmapErrorKind.tiles, error);
+                  notifyListeners();
+                },
           onFailed: (id, failure) {
             made.retries.fail(
               id,
@@ -470,6 +493,7 @@ class VmapEngine extends ChangeNotifier {
               corrupt: failure.corrupt,
             );
             _report(VmapErrorKind.tiles, failure);
+            notifyListeners();
           },
           script: workerScript,
           shared: _resources.shared.fetch,
@@ -745,13 +769,12 @@ class VmapEngine extends ChangeNotifier {
     return slowest.clamp(150.0, 700.0) / 1000;
   }
 
-  bool _retryPending = false;
+  Timer? _retryTimer;
 
   void _requestFrameLater() {
-    if (_retryPending || _disposed) return;
-    _retryPending = true;
-    Future<void>.delayed(const Duration(seconds: 3), () {
-      _retryPending = false;
+    if (_retryTimer != null || _disposed) return;
+    _retryTimer = Timer(const Duration(seconds: 3), () {
+      _retryTimer = null;
       if (!_disposed) notifyListeners();
     });
   }
@@ -792,6 +815,7 @@ class VmapEngine extends ChangeNotifier {
 
   @override
   void dispose() {
+    _retryTimer?.cancel();
     _disposed = true;
     for (final s in _sources) {
       s.dispose();

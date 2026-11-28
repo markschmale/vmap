@@ -11,6 +11,7 @@ class VmapNetworkOptions {
     this.headers = const {},
     this.workers = 2,
     this.spritePixelRatio,
+    this.retrySourceStartup = true,
   });
 
   /// What the map downloads is kept here between runs: tiles, the style,
@@ -32,6 +33,10 @@ class VmapNetworkOptions {
   /// picks it. Null takes the screen's.
   final double? spritePixelRatio;
 
+  /// Retry a source startup failure when the map next requests tiles.
+  /// Set false to keep the failure visible until the app reloads the map.
+  final bool retrySourceStartup;
+
   @override
   bool operator ==(Object other) =>
       other is VmapNetworkOptions &&
@@ -39,7 +44,8 @@ class VmapNetworkOptions {
       other.userAgent == userAgent &&
       mapEquals(other.headers, headers) &&
       other.workers == workers &&
-      other.spritePixelRatio == spritePixelRatio;
+      other.spritePixelRatio == spritePixelRatio &&
+      other.retrySourceStartup == retrySourceStartup;
 
   @override
   int get hashCode => Object.hash(
@@ -48,6 +54,7 @@ class VmapNetworkOptions {
     Object.hashAllUnordered(headers.entries.map((e) => (e.key, e.value))),
     workers,
     spritePixelRatio,
+    retrySourceStartup,
   );
 }
 

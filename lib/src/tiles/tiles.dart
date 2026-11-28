@@ -292,6 +292,8 @@ List<TileSource> reconcileSources(
 class TileRetries {
   final Map<TileId, ({int atMs, int times})> _failed = {};
 
+  bool hasFailed(TileId id) => _failed.containsKey(id);
+
   /// Notes that tile [id] could not be had at [nowMs]. Data it could not
   /// read will not read better soon, so it waits the longest at once.
   void fail(TileId id, int nowMs, {required bool corrupt}) {

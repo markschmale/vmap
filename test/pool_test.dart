@@ -31,6 +31,7 @@ TilePool _poolOf(
   HttpServer server, {
   void Function(TileId id)? loaded,
   void Function(TileId id)? failed,
+  VmapNetworkOptions config = const VmapNetworkOptions(workers: 2),
 }) {
   final style = <String, Object?>{
     'version': 8,
@@ -45,7 +46,7 @@ TilePool _poolOf(
     ],
   };
   final pool = TilePool(
-    const VmapNetworkOptions(workers: 2),
+    config,
     style: style,
     nameKeys: null,
     sheet: StyleSheet.compile(style),
@@ -199,6 +200,31 @@ void main() {
       expect(pool.startError, isNull);
     },
   );
+
+  test('a source can keep a startup failure until an app reloads', () async {
+    var requests = 0;
+    late final HttpServer server;
+    server = await _serve((request) {
+      if (++requests == 1) {
+        request.response.statusCode = HttpStatus.serviceUnavailable;
+        request.response.close();
+      } else {
+        _answerTileJson(request, server.port);
+      }
+    });
+    final pool = _poolOf(
+      server,
+      config: const VmapNetworkOptions(workers: 1, retrySourceStartup: false),
+    );
+    await _until(() => pool.startError != null);
+
+    pool.want(const []);
+    await expectLater(
+      pool.keep(const TileId(0, 0, 0)),
+      throwsA(isA<HttpFailure>()),
+    );
+    expect(requests, 1);
+  });
 
   test('a tile set the server replaced is deleted from the cache', () async {
     const before = 'http://127.0.0.1:1/old/{z}/{x}/{y}';

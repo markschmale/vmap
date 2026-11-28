@@ -436,6 +436,10 @@ user agent and headers sent with every request, for servers that want a key.
 
 ## Loading, events and errors
 
+Use `VmapEngine.vectorSourceStatus(sourceName)` to check whether the source
+can draw the current viewport. Set `VmapNetworkOptions(retrySourceStartup: false)`
+to keep a startup failure visible until an explicit `engine.reload()`.
+
 ```dart
 Vmap(
   loadingBuilder: (context) => const Center(child: CircularProgressIndicator()),

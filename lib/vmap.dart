@@ -13,7 +13,7 @@ library;
 export 'package:latlong2/latlong.dart' show LatLng;
 
 export 'src/engine.dart' show VmapEngine;
-export 'src/errors.dart' show VmapError, VmapErrorKind;
+export 'src/errors.dart' show VmapError, VmapErrorKind, VmapVectorSourceStatus;
 export 'src/gestures/gesture_options.dart' show VmapGestureOptions;
 export 'src/text/glyphs/vmap_font.dart' show VmapFont;
 export 'src/camera/bounds.dart' show VmapBounds;

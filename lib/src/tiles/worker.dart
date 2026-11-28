@@ -38,6 +38,7 @@ class TilePool {
     required this.source,
     required this.onLoaded,
     required this.onFailed,
+    this.onStartFailed,
     this.onRelabeled,
     this.script,
     required this.shared,
@@ -86,6 +87,7 @@ class TilePool {
       _def is TiledSource ? math.max(maxZoom, splitZoom) : maxZoom;
   final TileLoaded onLoaded;
   final TileFailed onFailed;
+  final void Function(Object error)? onStartFailed;
 
   /// Takes the labels of a tile sent before its glyph ranges arrived.
   final TileLoaded? onRelabeled;
@@ -199,6 +201,7 @@ class TilePool {
   /// tile set the server publishes, and one remembered from an earlier run
   /// may no longer answer.
   bool _confirmed = false;
+  bool get ready => _confirmed;
   final Set<TileId> _notOnDisk = {};
 
   /// Where the tile address [tileJsonUrl] last answered is kept.
@@ -289,8 +292,19 @@ class TilePool {
       _notOnDisk.clear();
       _dispatch();
     } catch (e) {
+      if (_closed) return;
       startError = e;
-      _starting = null;
+      if (config.retrySourceStartup) {
+        // Without a template, these workers cannot have accepted tile jobs.
+        if (_store == null) {
+          for (final worker in _workers) {
+            worker.close();
+          }
+          _workers.clear();
+        }
+        _starting = null;
+      }
+      onStartFailed?.call(e);
     }
   }
 
