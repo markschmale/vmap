@@ -53,16 +53,21 @@ class PmTiles {
 
   /// The bytes of tile [z]/[x]/[y] as the archive's tile format has them,
   /// uncompressed, or an empty list when the archive has no such tile.
-  Future<Uint8List> tile(int z, int x, int y) async {
+  Future<Uint8List> tile(int z, int x, int y) async =>
+      await tileOrNull(z, x, y) ?? Uint8List(0);
+
+  /// Null when the tile is missing. An indexed empty tile has zero bytes.
+  Future<Uint8List?> tileOrNull(int z, int x, int y) async {
     final header = await _loadHeader();
-    if (z < header.minZoom || z > header.maxZoom) return Uint8List(0);
+    if (z < header.minZoom || z > header.maxZoom) return null;
     final id = tileId(z, x, y);
     var entries = header.root;
     for (var depth = 0; depth < 4; depth++) {
       final entry = _find(entries, id);
-      if (entry == null) return Uint8List(0);
+      if (entry == null) return null;
       if (entry.run > 0) {
-        if (id >= entry.id + entry.run) return Uint8List(0);
+        if (id >= entry.id + entry.run) return null;
+        if (entry.length == 0) return Uint8List(0);
         final bytes = await _read(header.tilesAt + entry.offset, entry.length);
         return _unpack(bytes, header.tilePacking);
       }
@@ -74,7 +79,7 @@ class PmTiles {
       );
       if (_leaves.length > 48) _leaves.remove(_leaves.keys.first);
     }
-    return Uint8List(0);
+    return null;
   }
 
   void close() {

@@ -558,6 +558,7 @@ class FramePainter {
     final shown = [
       for (final s in _sources) ...[...s.shown.ideal, ...s.shown.fallback],
     ];
+    final labelTiles = shown.where((d) => d.showLabels);
     _labels.occlusion.update(view, shown, sheet, f.styleZoom);
     if (_transitions.isNotEmpty &&
         _transitions.touches({for (final s in sheet.symbols) s.id})) {
@@ -567,11 +568,12 @@ class FramePainter {
     final moving = _labels.paint(
       recorder == null ? f.canvas : ui.Canvas(recorder),
       camera,
-      sources: [_markerLabels]
-          .followedBy(shown.map((d) => d.tile.labelsIn(_wrapOf(d, camera)))),
+      sources: [
+        _markerLabels,
+      ].followedBy(labelTiles.map((d) => d.tile.labelsIn(_wrapOf(d, camera)))),
       sourcesKey:
           Object.hashAll(
-            shown.map(
+            labelTiles.map(
               (d) => Object.hash(
                 identityHashCode(d.tile),
                 d.tile.labels.length,

@@ -63,7 +63,9 @@ class TileLayout {
     // squares, and with it its buildings standing over the ready ones.
     final holding = <(int, int, int), LoadedTile>{};
     for (final t in picked) {
-      if (t.z == 0) continue;
+      // Regional sources clip stand-ins to each missing child so a parent
+      // cannot paint over an empty child or spill past the footprint.
+      if (t.z == 0 || source.parentTileCoverage != null) continue;
       final id = source.idOf(t);
       if (id == null ||
           _ready(id) != null ||
@@ -226,6 +228,7 @@ class TileLayout {
           ax * big - origin.dx,
           ay * big - origin.dy,
           big,
+          showLabels: source.parentTileCoverage == null,
         )..clips = [];
         into.fallback.add(d);
         return d;

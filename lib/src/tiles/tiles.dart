@@ -214,13 +214,16 @@ class TilePicture {
 }
 
 class TileDraw {
-  TileDraw(this.tile, this.left, this.top, this.size);
+  TileDraw(this.tile, this.left, this.top, this.size, {this.showLabels = true});
 
   final LoadedTile tile;
   final double left;
   final double top;
   final double size;
   List<ui.Rect>? clips;
+
+  /// A clipped regional stand-in waits for the child tile to lay out labels.
+  final bool showLabels;
 
   /// How far into the ground the tile's buildings are still sunk, from 1
   /// to 0 once they stand.
@@ -340,6 +343,10 @@ class TileSource {
   }
 
   final VectorSource def;
+  late final TileFootprint? parentTileCoverage = switch (def) {
+    TiledSource(:final cover) => cover.parentTileCoverage,
+    _ => null,
+  };
   final TilePool pool;
   final Map<TileId, LoadedTile> tiles = {};
 
@@ -402,12 +409,13 @@ class TileSource {
     tiles[tile.id] = tile;
   }
 
-  /// The tile [t] of a cover is, or null off the top or bottom of the
-  /// world.
+  /// The tile [t] of a cover is, or null outside the source's footprint.
   TileId? idOf(CoverTile t) {
     final n = 1 << t.z;
     if (t.y < 0 || t.y >= n) return null;
-    return TileId(t.z, t.x % n, t.y, over: t.z >= maxDataZoom ? t.over : 0);
+    final x = t.x % n;
+    if (parentTileCoverage?.intersects(t.z, x, t.y) == false) return null;
+    return TileId(t.z, x, t.y, over: t.z >= maxDataZoom ? t.over : 0);
   }
 
   /// Works out which of the source's tiles cover the view, asks for the

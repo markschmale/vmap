@@ -685,7 +685,7 @@ Future<void> tileWorkerMain(
   }
 
   /// The bytes of the tiles built last, which a lookup reads again.
-  final recent = <int, Uint8List>{};
+  final recent = <int, Uint8List?>{};
   final storeReady = Completer<void>();
   void useTemplate(String template) {
     if (def is! TiledSource) return;
@@ -705,13 +705,13 @@ Future<void> tileWorkerMain(
   // A download shared by every job building from the same data tile,
   // aborted once all of them are called off.
   final loading =
-      <int, ({Future<Uint8List> bytes, Cancel cancel, Set<int> jobs})>{};
+      <int, ({Future<Uint8List?> bytes, Cancel cancel, Set<int> jobs})>{};
   final building = <int>{}, cancelled = <int>{};
 
-  Future<Uint8List> fetch(TileId id, int? job, {bool fresh = false}) async {
+  Future<Uint8List?> fetch(TileId id, int? job, {bool fresh = false}) async {
     final key = tileKey(id.z, id.x, id.y);
-    final kept = fresh ? null : recent.remove(key);
-    if (kept != null) {
+    if (!fresh && recent.containsKey(key)) {
+      final kept = recent.remove(key);
       recent[key] = kept;
       return kept;
     }
@@ -720,9 +720,13 @@ Future<void> tileWorkerMain(
       final cancel = Cancel();
       final bytes = () async {
         if (store == null) await storeReady.future;
-        final bytes =
-            await store!.read(id.z, id.x, id.y, cancel: cancel, fresh: fresh) ??
-            Uint8List(0);
+        final bytes = await store!.read(
+          id.z,
+          id.x,
+          id.y,
+          cancel: cancel,
+          fresh: fresh,
+        );
         recent[key] = bytes;
         if (recent.length > 24) recent.remove(recent.keys.first);
         return bytes;
@@ -748,36 +752,52 @@ Future<void> tileWorkerMain(
 
   // The source's deepest zoom, as the pool last told it.
   var dataMaxZoom = def.maxZoom ?? def.defaultMaxZoom;
+  final parentTileCoverage = def is TiledSource
+      ? def.cover.parentTileCoverage
+      : null;
+
+  Future<Iterable<TileLayer>?> readLayers(TileId id, int? job) async {
+    final result =
+        await readReadable<Uint8List?, ({Iterable<TileLayer>? layers})>(
+          read: (fresh) => fetch(id, job, fresh: fresh),
+          make: (bytes) {
+            if (job != null && cancelled.contains(job)) throw const Cancelled();
+            if (bytes == null) return (layers: null);
+            if (bytes.isEmpty) return (layers: const <TileLayer>[]);
+            try {
+              final Iterable<TileLayer> layers = def is TiledSource && def.mlt
+                  ? decodeMltTile(bytes)
+                  : MvtTile.decode(bytes).layers.values;
+              return (layers: layers);
+            } on FormatException {
+              return null;
+            } on RangeError {
+              return null;
+            }
+          },
+          forget: () async {
+            recent.remove(tileKey(id.z, id.x, id.y));
+            await store?.forget(id.z, id.x, id.y);
+          },
+        );
+    return result.layers;
+  }
 
   Future<Iterable<TileLayer>> layersOf(TileId id, [int? job]) async {
     if (geoJson != null) return (await geoJson).tile(id.z, id.x, id.y);
-    if (id.z > dataMaxZoom) {
-      final d = id.z - dataMaxZoom;
-      final from = TileId(dataMaxZoom, id.x >> d, id.y >> d);
-      return sliceLayers(await layersOf(from, job), from, id);
+    if (parentTileCoverage?.intersects(id.z, id.x, id.y) == false) {
+      return const <TileLayer>[];
     }
-    Iterable<TileLayer>? decoded(Uint8List bytes) {
-      if (job != null && cancelled.contains(job)) throw const Cancelled();
-      if (bytes.isEmpty) return const <TileLayer>[];
-      try {
-        return def is TiledSource && def.mlt
-            ? decodeMltTile(bytes)
-            : MvtTile.decode(bytes).layers.values;
-      } on FormatException {
-        return null;
-      } on RangeError {
-        return null;
+    final deeper = math.max(0, id.z - dataMaxZoom);
+    var from = TileId(id.z - deeper, id.x >> deeper, id.y >> deeper);
+    while (true) {
+      final layers = await readLayers(from, job);
+      if (layers != null) {
+        return from.z == id.z ? layers : sliceLayers(layers, from, id);
       }
+      if (parentTileCoverage == null || from.z == 0) return const <TileLayer>[];
+      from = from.parent;
     }
-
-    return readReadable(
-      read: (fresh) => fetch(id, job, fresh: fresh),
-      make: decoded,
-      forget: () async {
-        recent.remove(tileKey(id.z, id.x, id.y));
-        await store?.forget(id.z, id.x, id.y);
-      },
-    );
   }
 
   Future<WorkerReply?> reply(WorkerRequest request) async {

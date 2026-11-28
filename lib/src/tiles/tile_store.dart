@@ -191,20 +191,25 @@ class TileStore {
     Cancel? cancel,
   }) async {
     if (archive case final archive?) {
+      final useParents = cover.parentTileCoverage != null;
+      Future<Uint8List?> readArchive(PmTiles source) =>
+          useParents ? source.tileOrNull(z, x, y) : source.tile(z, x, y);
+      bool hasTile(Uint8List? bytes) =>
+          bytes != null && (useParents || bytes.isNotEmpty);
       final fallback = _fallbackArchive;
       if (fallback == null) {
-        return (bytes: await archive.tile(z, x, y), cacheable: true);
+        return (bytes: await readArchive(archive), cacheable: true);
       }
       try {
-        final bytes = await archive.tile(z, x, y);
-        if (bytes.isNotEmpty) return (bytes: bytes, cacheable: true);
+        final bytes = await readArchive(archive);
+        if (hasTile(bytes)) return (bytes: bytes, cacheable: true);
       } on Exception {
-        final bytes = await fallback.tile(z, x, y);
-        if (bytes.isNotEmpty) return (bytes: bytes, cacheable: false);
+        final bytes = await readArchive(fallback);
+        if (hasTile(bytes)) return (bytes: bytes, cacheable: false);
         // An outage may hide a tile that only the primary archive has.
         rethrow;
       }
-      return (bytes: await fallback.tile(z, x, y), cacheable: true);
+      return (bytes: await readArchive(fallback), cacheable: true);
     }
     final (url, reply) = await getTile(
       client,

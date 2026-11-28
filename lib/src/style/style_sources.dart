@@ -6,11 +6,17 @@ import '../camera/mercator.dart';
 /// The tiles a source has: from which zoom, over which part of the world,
 /// and in which order its rows are numbered.
 class TileCover {
-  const TileCover({this.minZoom = 0, this.bounds, this.tms = false});
+  const TileCover({
+    this.minZoom = 0,
+    this.bounds,
+    this.tms = false,
+    this.parentTileCoverage,
+  });
 
-  /// Reads `minzoom`, `bounds` and `scheme` from a style's source.
+  /// Reads tile coverage and row numbering from a style's source.
   factory TileCover.of(Map<Object?, Object?> source) {
     final bounds = source['bounds'];
+    final coverage = source['parentTileCoverage'];
     return TileCover(
       minZoom: asNumber(source['minzoom'])?.toInt() ?? 0,
       bounds:
@@ -18,6 +24,7 @@ class TileCover {
           ? [for (final b in bounds) (b as num).toDouble()]
           : null,
       tms: source['scheme'] == 'tms',
+      parentTileCoverage: coverage == null ? null : TileFootprint.of(coverage),
     );
   }
 
@@ -29,9 +36,14 @@ class TileCover {
   /// Rows are numbered from the south, as a TMS server does.
   final bool tms;
 
+  /// The regional footprint in which a missing tile can use a coarser one.
+  final TileFootprint? parentTileCoverage;
+
   /// Whether the source has the tile [x], [y] at zoom [z].
   bool has(int z, int x, int y) {
-    if (z < minZoom) return false;
+    if (z < minZoom || parentTileCoverage?.intersects(z, x, y) == false) {
+      return false;
+    }
     final bounds = this.bounds;
     if (bounds == null) return true;
     int column(double lon) => tileColumn(lon, z);
@@ -46,7 +58,51 @@ class TileCover {
   /// The row to ask the server for.
   int row(int z, int y) => tms ? (1 << z) - 1 - y : y;
 
-  String get signature => '$minZoom|${bounds?.join(',')}|$tms';
+  String get signature =>
+      '$minZoom|${bounds?.join(',')}|$tms|${parentTileCoverage?.signature}';
+}
+
+/// Native tiles in a regional extract, encoded as inclusive XYZ row ranges.
+class TileFootprint {
+  TileFootprint._(this.zoom, this._rows);
+
+  factory TileFootprint.of(Object coverage) {
+    if (coverage case {'zoom': final int zoom, 'rows': final List rows}
+        when zoom >= 0 && zoom <= 22) {
+      final side = 1 << zoom;
+      final ranges = <(int, int, int)>[];
+      for (final row in rows) {
+        if (row case [final int y, final int west, final int east]
+            when y >= 0 &&
+                y < side &&
+                west >= 0 &&
+                west <= east &&
+                east < side) {
+          ranges.add((y, west, east));
+        } else {
+          throw const FormatException('Invalid parent tile coverage row');
+        }
+      }
+      return TileFootprint._(zoom, ranges);
+    }
+    throw const FormatException('Invalid parent tile coverage');
+  }
+
+  final int zoom;
+  final List<(int, int, int)> _rows;
+
+  bool intersects(int z, int x, int y) {
+    if (z > zoom) return intersects(zoom, x >> (z - zoom), y >> (z - zoom));
+    final scale = 1 << (zoom - z);
+    final west = x * scale, east = west + scale;
+    final north = y * scale, south = north + scale;
+    return _rows.any(
+      (row) =>
+          row.$1 >= north && row.$1 < south && row.$2 < east && row.$3 >= west,
+    );
+  }
+
+  String get signature => '$zoom|$_rows';
 }
 
 /// A source of vector features: tiles, or GeoJSON the package cuts into

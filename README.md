@@ -440,6 +440,19 @@ archive first, then tries the secondary archive when the primary has no
 tile or its request fails. The archives must use the same tile format and
 source layers. Tiles served during a primary outage bypass the disk cache.
 
+To allow parent fallback within a vector source's footprint, set
+`parentTileCoverage` on the source. Its `zoom` is the footprint's tile zoom and
+each row is `[y, westX, eastX]`, an inclusive range of XYZ tiles. For example:
+
+```json
+"parentTileCoverage": {"zoom": 10, "rows": [[352, 531, 534], [353, 533, 535]]}
+```
+
+A missing tile inside this footprint uses the nearest available ancestor,
+scaled and clipped to the requested tile. An explicitly empty tile stops
+the search. Tiles that do not intersect the footprint contribute no vector
+features.
+
 ## Loading, events and errors
 
 Use `VmapEngine.vectorSourceStatus(sourceName)` to check whether the source
